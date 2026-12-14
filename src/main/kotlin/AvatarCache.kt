@@ -9,4 +9,8 @@ object AvatarCache {
 
     fun getAvatarImage(url: String): BufferedImage? =
         if (url.isBlank()) null else cache.getImage(url)
+
+    internal fun cleanup() = cache.cleanup()
+
+    internal fun saveUsage() = cache.saveUsage()
 }

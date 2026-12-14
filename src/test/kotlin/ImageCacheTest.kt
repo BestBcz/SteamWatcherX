@@ -52,6 +52,70 @@ class ImageCacheTest {
         assertTrue(warnings.isEmpty())
     }
 
+    @Test fun `reuse tiers survive restart and expire at seven thirty and ninety idle days`() {
+        val cache = cache()
+        val now = System.currentTimeMillis()
+        val day = TimeUnit.DAYS.toMillis(1)
+        val files = listOf(0, 1, 4, 5, 10).map { count ->
+            val url = server.url("/$count.png").toString()
+            server.enqueue(imageResponse())
+            assertNotNull(cache.getImage(url))
+            repeat(count) { assertNotNull(cache.getImage(url)) }
+            cache.cacheFile(url).also { assertTrue(it.setLastModified(now)) }
+        }
+        cache.saveUsage()
+        val restarted = cache()
+        assertEquals(0, restarted.cleanup(now + 7 * day - 1))
+        assertEquals(1, restarted.cleanup(now + 7 * day))
+        assertEquals(files.drop(1), files.filter { it.exists() })
+        assertEquals(0, restarted.cleanup(now + 30 * day - 1))
+        assertEquals(2, restarted.cleanup(now + 30 * day))
+        assertEquals(files.drop(3), files.filter { it.exists() })
+        assertEquals(0, restarted.cleanup(now + 90 * day - 1))
+        assertEquals(2, restarted.cleanup(now + 90 * day))
+        assertTrue(files.none { it.exists() })
+        assertEquals(5, server.requestCount)
+        assertTrue(warnings.isEmpty())
+    }
+
+    @Test fun `successful hit refreshes idle time and a replacement starts cold`() {
+        val cache = cache()
+        val url = server.url("/hot.png").toString()
+        server.enqueue(imageResponse())
+        assertNotNull(cache.getImage(url))
+        val file = cache.cacheFile(url)
+        assertTrue(file.setLastModified(1000L))
+        assertNotNull(cache.getImage(url))
+        assertEquals(0, cache.cleanup())
+        assertTrue(file.lastModified() > 1000L)
+        file.writeText("corrupt")
+        server.enqueue(imageResponse(Color.BLUE))
+        assertEquals(Color.BLUE.rgb, assertNotNull(cache.getImage(url)).getRGB(5, 5))
+        assertEquals(1, cache.cleanup(file.lastModified() + TimeUnit.DAYS.toMillis(7)))
+        server.enqueue(imageResponse())
+        assertEquals(Color.RED.rgb, assertNotNull(cache.getImage(url)).getRGB(5, 5))
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test fun `cleanup only deletes recognized old images in the cache directory`() {
+        val cache = cache()
+        fun oldFile(name: String) = directory.resolve(name).apply {
+            writeText("unused")
+            assertTrue(setLastModified(1000L))
+        }
+        val legacy = oldFile("a".repeat(40) + ".png")
+        val icon = oldFile("b".repeat(40) + ".jpg.png")
+        val current = oldFile("c".repeat(64) + ".png")
+        val custom = oldFile("background.png")
+        val temporary = oldFile("d".repeat(64) + ".tmp")
+        val folder = directory.resolve("e".repeat(64) + ".png").apply { mkdir() }
+        val nested = oldFile(folder.name + "/" + current.name)
+        assertEquals(3, cache.cleanup())
+        assertTrue(listOf(legacy, icon, current).none { it.exists() })
+        assertTrue(listOf(custom, temporary, folder, nested).all { it.exists() })
+        assertTrue(warnings.isEmpty())
+    }
+
     @Test fun `undecodable cached file is replaced with a valid image`() {
         val cache = cache()
         val url = server.url("/icon.png").toString()

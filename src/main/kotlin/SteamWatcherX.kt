@@ -9,13 +9,14 @@ import net.mamoe.mirai.event.events.GroupMessageEvent
 import net.mamoe.mirai.utils.ExternalResource.Companion.toExternalResource
 import net.mamoe.mirai.message.data.Image
 import net.mamoe.mirai.message.data.MessageChainBuilder
+import java.util.concurrent.TimeUnit
 
 
 object SteamWatcherX : KotlinPlugin(
     JvmPluginDescription(
         id = "com.bcz.SteamWatcherX",
         name = "SteamWatcherX",
-        version = "1.6.0",
+        version = "1.7.0",
     ) {
 
         author("BCZ")
@@ -78,6 +79,20 @@ object SteamWatcherX : KotlinPlugin(
         logger.info("✅ SteamWatcherX 插件已启用 (v${description.version})")
 
         scope.launch { checkForUpdates() }
+
+        scope.launch {
+            while (isActive) {
+                try {
+                    val removed = AvatarCache.cleanup()
+                    if (removed > 0) logInfo("已清理 $removed 张过期的头像和成就图片")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logWarn("图片缓存清理失败: ${e.message}")
+                }
+                delay(TimeUnit.DAYS.toMillis(1))
+            }
+        }
 
         GlobalEventChannel.subscribeAlways<GroupMessageEvent> {
             scope.launch { CommandHandler.handle(this@subscribeAlways) }
@@ -340,6 +355,7 @@ object SteamWatcherX : KotlinPlugin(
 
     override fun onDisable() {
         scope.cancel()
+        AvatarCache.saveUsage()
         broadcastReplies.clear()
         Subscribers.save()
         logger.info("SteamWatcherX 已关闭")
